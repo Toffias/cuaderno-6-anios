@@ -729,14 +729,42 @@ html, body {
 /* ================= DRAGGABLE + FLIPPABLE POLAROIDS ================= */
 .polaroid-item {
   position: absolute;
-  width: clamp(166px, 14.8vw, 206px);
-  height: clamp(194px, 17.3vw, 240px);
+  width: calc(clamp(166px, 14.8vw, 206px) * var(--pol-scale, 1));
+  height: calc(clamp(194px, 17.3vw, 240px) * var(--pol-scale, 1));
   perspective: 1100px;
   pointer-events: auto;
   cursor: grab;
   touch-action: none;
   z-index: 10;
-  transition: filter 0.2s ease;
+  transition: filter 0.2s ease, width 0.18s ease, height 0.18s ease;
+}
+
+/* Floating toolbar for Polaroids (+, -, x) and unlocked Gift Envelopes (x) */
+.item-toolbar {
+  position: absolute;
+  top: -34px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  padding: 3px 6px;
+  border-radius: 999px;
+  background: rgba(36, 25, 22, 0.92);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.34);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.18s ease;
+  white-space: nowrap;
+  z-index: 30;
+}
+.polaroid-item:hover .item-toolbar,
+.polaroid-item.selected .item-toolbar,
+.secret-envelope-item.unlocked:hover .item-toolbar,
+.secret-envelope-item.unlocked.selected .item-toolbar {
+  opacity: 1;
+  pointer-events: auto;
 }
 
 .polaroid-item.dragging {

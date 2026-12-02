@@ -984,6 +984,17 @@
   let topZ = 24;
   const customPositions = JSON.parse(localStorage.getItem('album_custom_positions_v1') || '{}');
   const customPolaroids = JSON.parse(localStorage.getItem('album_custom_polaroids_v1') || '{}');
+  const hiddenItems = JSON.parse(localStorage.getItem('album_hidden_items_v1') || '{}');
+
+  function saveHiddenItems() {
+    localStorage.setItem('album_hidden_items_v1', JSON.stringify(hiddenItems));
+  }
+  function isPolaroidHidden(item) {
+    return hiddenItems[item.id] === 1;
+  }
+  function isEnvelopeHidden(env) {
+    return hiddenItems[env.id] === Number(env.resetVersion || 0);
+  }
 
   // =========================================================================
   // 2B. CHAPTER VISUAL THEMES & FLOATING AMBIENT PARTICLES
@@ -1439,22 +1450,31 @@
     resetLayoutBtn.style.opacity = '1';
     resetLayoutBtn.disabled = false;
 
-    // Render Draggable Polaroids (default + user-added custom Polaroids)
-    getChapterPolaroids(chapter).forEach(item => {
-      const pos = customPositions[item.id] || { x: item.x, y: item.y, rot: item.rot };
+    // Render Draggable Polaroids (default + user-added custom Polaroids, excluding removed ones)
+    getChapterPolaroids(chapter).filter(item => !isPolaroidHidden(item)).forEach(item => {
+      const saved = customPositions[item.id] || {};
+      const pos = {
+        x: saved.x ?? item.x,
+        y: saved.y ?? item.y,
+        rot: saved.rot ?? item.rot,
+        scale: saved.scale ?? 1
+      };
       const el = document.createElement('div');
       el.className = 'polaroid-item';
       el.dataset.id = item.id;
       el.style.left = pos.x + '%';
       el.style.top = pos.y + '%';
       el.style.transform = `rotate(${pos.rot}deg)`;
+      el.style.setProperty('--pol-scale', pos.scale);
 
       const tapeClass = item.tape && item.tape !== 'default' ? item.tape : '';
-      const delCustomHTML = item.isCustom
-        ? `<button type="button" class="pol-del-btn" data-del-custom="1" title="Eliminar esta Polaroid">🗑</button>`
-        : '';
 
       el.innerHTML = `
+        <div class="item-toolbar">
+          <button type="button" class="decor-tbtn" data-pol-act="smaller" title="Achicar Polaroid">−</button>
+          <button type="button" class="decor-tbtn" data-pol-act="bigger" title="Agrandar Polaroid">+</button>
+          <button type="button" class="decor-tbtn del" data-pol-act="delete" title="Quitar Polaroid de la hoja">✕</button>
+        </div>
         <div class="polaroid-inner">
           <div class="polaroid-front">
             <div class="washi ${tapeClass}"></div>
@@ -1470,26 +1490,46 @@
             <p class="back-note">${item.backNote || 'Un momento guardado con amor.'}</p>
             <div class="polaroid-footer" style="justify-content:center; gap:8px;">
               <button type="button" class="pol-action-btn" data-flip="1">↻ Volver</button>
-              ${delCustomHTML}
             </div>
           </div>
         </div>
       `;
 
-      // Delete custom-added Polaroid button
-      const delBtn = el.querySelector('[data-del-custom="1"]');
-      if (delBtn) {
-        delBtn.addEventListener('pointerdown', e => e.stopPropagation());
-        delBtn.addEventListener('click', e => {
+      // Polaroid toolbar actions (-, +, x)
+      el.querySelectorAll('[data-pol-act]').forEach(btn => {
+        btn.addEventListener('pointerdown', e => e.stopPropagation());
+        btn.addEventListener('click', e => {
           e.stopPropagation();
-          const list = customPolaroids[chapter.id] || [];
-          customPolaroids[chapter.id] = list.filter(p => p.id !== item.id);
-          delete customPositions[item.id];
-          saveCustomPolaroids();
-          savePositions();
-          renderInteractiveSpread();
+          const act = btn.dataset.polAct;
+          if (act === 'smaller' || act === 'bigger') {
+            const cur = Number((customPositions[item.id]?.scale) ?? pos.scale ?? 1);
+            const next = act === 'smaller'
+              ? Math.max(0.65, +(cur - 0.14).toFixed(2))
+              : Math.min(1.65, +(cur + 0.14).toFixed(2));
+            pos.scale = next;
+            el.style.setProperty('--pol-scale', next);
+            customPositions[item.id] = {
+              x: customPositions[item.id]?.x ?? pos.x,
+              y: customPositions[item.id]?.y ?? pos.y,
+              rot: customPositions[item.id]?.rot ?? pos.rot,
+              scale: next
+            };
+            savePositions();
+          } else if (act === 'delete') {
+            if (item.isCustom) {
+              const list = customPolaroids[chapter.id] || [];
+              customPolaroids[chapter.id] = list.filter(p => p.id !== item.id);
+              delete customPositions[item.id];
+              saveCustomPolaroids();
+              savePositions();
+            } else {
+              hiddenItems[item.id] = 1;
+              saveHiddenItems();
+            }
+            renderInteractiveSpread();
+          }
         });
-      }
+      });
 
       // Flip buttons inside Polaroid
       el.querySelectorAll('[data-flip="1"]').forEach(btn => {
@@ -1517,8 +1557,8 @@
       interactiveLayer.appendChild(el);
     });
 
-    // Render Draggable Secret Envelopes
-    (chapter.envelopes || []).forEach(env => {
+    // Render Draggable Secret Envelopes (only unlocked ones can be removed via ✕)
+    (chapter.envelopes || []).filter(env => !isEnvelopeHidden(env)).forEach(env => {
       const isUnlocked = isEnvelopeUnlocked(env);
       const pos = customPositions[env.id] || { x: env.x, y: env.y, rot: env.rot };
       const el = document.createElement('div');
@@ -1526,12 +1566,28 @@
       el.style.left = pos.x + '%';
       el.style.top = pos.y + '%';
       el.style.transform = `rotate(${pos.rot}deg)`;
+      const deleteToolbarHTML = isUnlocked
+        ? `<div class="item-toolbar"><button type="button" class="decor-tbtn del" data-env-del="1" title="Quitar sobre de la hoja (el regalo ya queda abierto)">✕</button></div>`
+        : '';
       el.innerHTML = `
+        ${deleteToolbarHTML}
         <div class="env-seal-mini">${isUnlocked ? '🔓' : '🔒'}</div>
         <div class="env-title">${env.title}</div>
         <div class="env-sub">${isUnlocked ? 'Desbloqueado · Leer carta' : 'Requiere código secreto'}</div>
         <button type="button" class="env-open-btn">${isUnlocked ? 'Abrir carta ♥' : 'Ingresar código'}</button>
       `;
+
+      const delEnvBtn = el.querySelector('[data-env-del="1"]');
+      if (delEnvBtn) {
+        delEnvBtn.addEventListener('pointerdown', e => e.stopPropagation());
+        delEnvBtn.addEventListener('click', e => {
+          e.stopPropagation();
+          if (!isEnvelopeUnlocked(env)) return;
+          hiddenItems[env.id] = Number(env.resetVersion || 0);
+          saveHiddenItems();
+          renderInteractiveSpread();
+        });
+      }
 
       const openBtn = el.querySelector('.env-open-btn');
       openBtn.addEventListener('pointerdown', e => e.stopPropagation());
@@ -1697,6 +1753,8 @@
       moved = false;
       el.setPointerCapture(e.pointerId);
       el.style.zIndex = ++topZ;
+      interactiveLayer.querySelectorAll('.selected').forEach(n => n.classList.remove('selected'));
+      el.classList.add('selected');
 
       const parentRect = interactiveLayer.getBoundingClientRect();
       const elRect = el.getBoundingClientRect();
@@ -1729,7 +1787,7 @@
       el.style.left = pctX + '%';
       el.style.top = pctY + '%';
       el.style.transform = `rotate(${baseRot * 0.35}deg) scale(1.04)`;
-      customPositions[id] = { x: pctX, y: pctY, rot: baseRot };
+      customPositions[id] = { ...(customPositions[id] || {}), x: pctX, y: pctY, rot: baseRot };
     });
 
     el.addEventListener('pointerup', (e) => {
@@ -1745,13 +1803,20 @@
     });
   }
 
-  // Reset layout button for current chapter
+  // Reset layout button for current chapter (restores positions, scales & hidden items of this chapter)
   resetLayoutBtn.addEventListener('click', () => {
     const ch = DATA.chapters[currentSpread - 2];
     if (!ch) return;
-    getChapterPolaroids(ch).forEach(p => delete customPositions[p.id]);
-    (ch.envelopes || []).forEach(e => delete customPositions[e.id]);
+    getChapterPolaroids(ch).forEach(p => {
+      delete customPositions[p.id];
+      delete hiddenItems[p.id];
+    });
+    (ch.envelopes || []).forEach(e => {
+      delete customPositions[e.id];
+      delete hiddenItems[e.id];
+    });
     savePositions();
+    saveHiddenItems();
     renderInteractiveSpread();
   });
 
@@ -2600,10 +2665,10 @@
     console.log(`[${ch.id}] ${snippet}`);
   });
 
-  // Deselect decoration toolbar when clicking empty background
+  // Deselect floating toolbars when clicking empty background
   document.addEventListener('pointerdown', (e) => {
-    if (!e.target.closest('.decor-placed')) {
-      interactiveLayer.querySelectorAll('.decor-placed.selected').forEach(n => n.classList.remove('selected'));
+    if (!e.target.closest('.decor-placed, .polaroid-item, .secret-envelope-item')) {
+      interactiveLayer.querySelectorAll('.selected').forEach(n => n.classList.remove('selected'));
     }
   });
 
